@@ -2,76 +2,69 @@ package main
 
 import (
 	"context"
-	"log/slog"
+	"net/http"
 
-	propertyv1connect "buf.build/gen/go/antinvestor/property/connectrpc/go/property/v1/propertyv1connect"
-	"connectrpc.com/connect"
+	propertyv1connect "buf.build/gen/go/antinvestor/property/connectrpc/go/v2/v1/propertyv1connect"
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/antinvestor/service-property/config"
 	"github.com/antinvestor/service-property/service/handlers"
-	"github.com/antinvestor/service-property/service/models"
-	"github.com/pitabwire/frame/v2"
-	fconfig "github.com/pitabwire/frame/v2/config"
-	"github.com/pitabwire/frame/v2/datastore"
-	connectinterceptors "github.com/pitabwire/frame/v2/security/interceptors/connect"
+	"github.com/antinvestor/service-property/service/repository"
+	"github.com/pitabwire/frame/v3"
+	fconfig "github.com/pitabwire/frame/v3/config"
+	"github.com/pitabwire/frame/v3/datastore"
+	connectinterceptors "github.com/pitabwire/frame/v3/security/interceptors/connect"
+	"github.com/pitabwire/frame/v3/setup"
+	"github.com/pitabwire/util"
 )
 
 func main() {
-
 	tmpCtx := context.Background()
 
 	cfg, err := fconfig.LoadWithOIDC[config.PropertyConfig](tmpCtx)
 	if err != nil {
-		slog.Error("main -- could not load config", "error", err)
-		return
+		util.Log(tmpCtx).WithError(err).Fatal("could not load config")
 	}
 
 	ctx, svc := frame.NewServiceWithContext(tmpCtx,
 		frame.WithConfig(&cfg),
 		frame.WithDatastore(),
 	)
+	defer svc.Stop(ctx)
+	log := util.Log(ctx)
 
-	dbManager := svc.DatastoreManager()
+	svc.Setup().RegisterFunc(setup.NameMigrate, func(ctx context.Context) error {
+		return repository.Migrate(ctx, svc.DatastoreManager(), cfg.GetDatabaseMigrationPath())
+	})
 
-	dbPool := dbManager.GetPool(ctx, datastore.DefaultPoolName)
+	// Setup Job only: migrate, then exit.
+	if frame.ShouldRunSetup(&cfg) {
+		if setupErr := svc.RunSetupForProcess(ctx, &cfg); setupErr != nil {
+			log.WithError(setupErr).Fatal("setup plan failed")
+		}
+		log.Info("setup plan complete, exiting")
+		return
+	}
+
+	dbPool := svc.DatastoreManager().GetPool(ctx, datastore.DefaultPoolName)
 	if dbPool == nil {
-		slog.Error("main -- database pool is nil")
-		return
+		log.Fatal("database pool is not initialised")
 	}
 
-	if cfg.DoDatabaseMigrate() {
-		migrationPool := dbManager.GetPool(ctx, datastore.DefaultMigrationPoolName)
-		if migrationPool == nil {
-			migrationPool = dbPool
-		}
-		err = dbManager.Migrate(ctx, migrationPool, cfg.GetDatabaseMigrationPath(),
-			models.PropertyType{}, models.Locality{}, models.PropertyState{},
-			models.Property{}, models.Subscription{})
-		if err != nil {
-			slog.Error("main -- could not migrate", "error", err)
-			return
-		}
-		return
-	}
-
-	sm := svc.SecurityManager()
-
-	implementation := &handlers.PropertyServer{
-		DBPool: dbPool,
-	}
-
-	defaultInterceptorList, err := connectinterceptors.DefaultList(ctx, sm.GetAuthenticator(ctx))
+	interceptors, err := connectinterceptors.DefaultList(ctx, svc.SecurityManager().GetAuthenticator(ctx))
 	if err != nil {
-		slog.Error("main -- could not create default interceptors", "error", err)
-		return
+		log.WithError(err).Fatal("could not create default interceptors")
 	}
 
-	_, serverHandler := propertyv1connect.NewPropertyServiceHandler(
-		implementation, connect.WithInterceptors(defaultInterceptorList...))
+	server := connect.NewServer(interceptors...)
+	propertyv1connect.RegisterPropertyServiceHandler(server, &handlers.PropertyServer{DBPool: dbPool})
 
-	svc.Init(ctx, frame.WithHTTPHandler(serverHandler))
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
 
-	err = svc.Run(ctx, "")
-	if err != nil {
-		slog.Error("main -- could not run server", "error", err)
+	svc.Init(ctx, frame.WithHTTPHandler(mux))
+
+	if err = svc.Run(ctx, ""); err != nil {
+		log.WithError(err).Fatal("could not run server")
 	}
 }
