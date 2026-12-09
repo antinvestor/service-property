@@ -136,11 +136,6 @@ func (pb *propertyBusiness) DeleteProperty(ctx context.Context, id string) error
 		return err
 	}
 
-	err = propertyRepo.Delete(ctx, property.GetID())
-	if err != nil {
-		return err
-	}
-
 	propertyStateRepo := repository.NewPropertyStateRepository(pb.dbPool)
 
 	propertyState := models.PropertyState{
@@ -157,8 +152,15 @@ func (pb *propertyBusiness) DeleteProperty(ctx context.Context, id string) error
 		return err
 	}
 
+	// Record the DELETED state before the soft delete: saving the row after
+	// it is soft-deleted upserts it back with deleted_at cleared.
 	property.StateID = propertyState.GetID()
-	return propertyRepo.Save(ctx, property)
+	err = propertyRepo.Save(ctx, property)
+	if err != nil {
+		return err
+	}
+
+	return propertyRepo.Delete(ctx, property.GetID())
 }
 
 func (pb *propertyBusiness) StateOfProperty(ctx context.Context, id string) (*propertyv1.PropertyState, error) {

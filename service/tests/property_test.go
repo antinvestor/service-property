@@ -95,11 +95,21 @@ func (s *PropertySuite) TestMigrate_CreatesAllModelTables() {
 	ctx, _, dbPool := s.newService(t)
 
 	migrator := dbPool.DB(ctx, false).Migrator()
-	for _, model := range []any{
-		&models.PropertyType{}, &models.Locality{}, &models.PropertyState{},
-		&models.Property{}, &models.Subscription{},
-	} {
-		require.Truef(t, migrator.HasTable(model), "table for %T was not created", model)
+	cases := []struct {
+		model   any
+		columns []string
+	}{
+		{&models.PropertyType{}, []string{"name", "description", "extra"}},
+		{&models.Locality{}, []string{"parent_id", "name", "point", "boundary", "extra"}},
+		{&models.PropertyState{}, []string{"property_id", "name", "state", "status"}},
+		{&models.Property{}, []string{"parent_id", "property_type_id", "locality_id", "name", "started_at", "state_id"}},
+		{&models.Subscription{}, []string{"property_id", "profile_id", "role", "expires_at"}},
+	}
+	for _, tc := range cases {
+		require.Truef(t, migrator.HasTable(tc.model), "table for %T was not created", tc.model)
+		for _, column := range append([]string{"id", "tenant_id", "partition_id", "created_at", "deleted_at"}, tc.columns...) {
+			require.Truef(t, migrator.HasColumn(tc.model, column), "%T is missing column %s", tc.model, column)
+		}
 	}
 }
 
@@ -217,7 +227,7 @@ func (s *PropertySuite) TestListPropertyType_FiltersByName() {
 
 func (s *PropertySuite) TestPropertyLifecycle_TracksStateAndSubscriptions() {
 	t := s.T()
-	ctx, client, _ := s.newService(t)
+	ctx, client, dbPool := s.newService(t)
 
 	ptResp, err := client.AddPropertyType(ctx, &propertyv1.AddPropertyTypeRequest{Data: &propertyv1.PropertyType{Name: "Plot"}})
 	require.NoError(t, err)
@@ -296,10 +306,19 @@ func (s *PropertySuite) TestPropertyLifecycle_TracksStateAndSubscriptions() {
 	require.NoError(t, err)
 	require.True(t, deleted.GetSuccess())
 
-	// DeleteProperty records a DELETED state; the property row stays readable.
-	afterDelete, err := client.StateOfProperty(ctx, &propertyv1.StateOfPropertyRequest{Id: propertyID})
+	_, err = client.StateOfProperty(ctx, &propertyv1.StateOfPropertyRequest{Id: propertyID})
+	require.Error(t, err, "a deleted property must no longer be readable")
+
+	_, err = client.DeleteProperty(ctx, &propertyv1.DeletePropertyRequest{Id: propertyID})
+	require.Error(t, err, "deleting an already deleted property must fail")
+
+	// The row is soft-deleted and points at the DELETED state it recorded.
+	var stored models.Property
+	require.NoError(t, dbPool.DB(ctx, true).Unscoped().First(&stored, "id = ?", propertyID).Error)
+	require.True(t, stored.DeletedAt.Valid, "property must be soft-deleted")
+	deletedState, err := repository.NewPropertyStateRepository(dbPool).GetByID(ctx, stored.StateID)
 	require.NoError(t, err)
-	require.Equal(t, commonv1.STATE_DELETED, afterDelete.GetData().GetState())
+	require.Equal(t, int32(commonv1.STATE_DELETED), deletedState.State)
 }
 
 func (s *PropertySuite) TestHistoryOfProperty_ReturnsEveryState() {
