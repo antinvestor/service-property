@@ -3,7 +3,7 @@ module github.com/antinvestor/service-property
 go 1.26.3
 
 require (
-	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20260509050709-3f270876dbf3.2
+	buf.build/gen/go/antinvestor/common/protocolbuffers/go v1.36.12-20261210190408-e1a7c9965ee3.2
 	buf.build/gen/go/antinvestor/property/connectrpc/go/v2 v2.0.2-20260831163205-52530d1094cd.1
 	buf.build/gen/go/antinvestor/property/protocolbuffers/go v1.36.12-20260831163205-52530d1094cd.2
 	connectrpc.com/connect/v2 v2.0.2
