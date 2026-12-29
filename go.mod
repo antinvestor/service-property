@@ -7,7 +7,7 @@ require (
 	buf.build/gen/go/antinvestor/property/connectrpc/go/v2 v2.2.0-20261219155609-5ca47c98c650.1
 	buf.build/gen/go/antinvestor/property/protocolbuffers/go v1.36.12-20261219155609-5ca47c98c650.2
 	connectrpc.com/connect/v2 v2.2.0
-	github.com/pitabwire/frame/v3 v3.0.9
+	github.com/pitabwire/frame/v3 v3.0.10
 	github.com/pitabwire/util v0.9.1
 	github.com/stretchr/testify v1.12.1
 	github.com/twpayne/go-geom v1.7.0
@@ -39,7 +39,7 @@ require (
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/caarlos0/env/v11 v11.4.2 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
-	github.com/cenkalti/backoff/v7 v7.1.1 // indirect
+	github.com/cenkalti/backoff/v7 v7.1.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/coder/websocket v1.8.17 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
